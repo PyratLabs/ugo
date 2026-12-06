@@ -83,6 +83,8 @@ uGo loads configuration from two locations and merges them (local overrides glob
 | Global   | `~/.config/<binary>/config.yaml`           |
 | Local    | `<project-root>/<binary>.yaml`             |
 
+Unknown keys are an error, so a typo such as `command:` for `cmd:` fails loudly instead of loading a verb that does nothing.
+
 ### Shell options
 
 Set `shell_options` to prepend shell flags to all commands that run via `sh -c` (every `cmd` — single-line and multiline — and all `cmds` items):
@@ -104,7 +106,7 @@ tools:
   <binary>:
     min_version: "<semver>"        # optional minimum version
     max_version: "<semver>"        # optional maximum version
-    version_cmd: "<cmd>"           # how to get the version string (defaults to "<binary> --version")
+    version_cmd: "<cmd>"           # how to get the version string; runs via sh -c (defaults to "<binary> --version")
     download_url: "<url>"          # shown if tool is missing (optional)
 ```
 
@@ -451,7 +453,7 @@ $ ugo build
     Trust it? [y/N]:
 ```
 
-The prompt lists everything in the file that executes so you can see what you are approving, not just a path and a hash: `shell_options`, each verb's first line (with a count of the lines that follow) and its `env`, and any tool `version_cmd`.
+The prompt lists everything in the file that executes so you can see what you are approving, not just a path and a hash: `shell_options`, each verb's first line (with a count of the lines that follow) and its `env`, and the version command `check` runs for each tool (`version_cmd`, or `<tool> --version` when unset).
 
 Answering `y` records the config as trusted and runs it; anything else aborts without executing. Trust is **content-addressed**: uGo stores the path together with a SHA-256 of the file's contents in `~/.config/<binary>/trust.json`. If the config is later edited (e.g. a `git pull` changes it), trust is automatically revoked and you are prompted again.
 
@@ -474,7 +476,7 @@ If a verb can receive values from an untrusted or external source (CI variables,
 
 `match`-constrained values are then also checked to be **shell-safe** (letters, digits, and `_.@%+=:,/-` — see [Argument validation](#argument-validation)), so a filename containing `;` or `$(...)`, or a value accepted by a permissive pattern, cannot break out of the command. Set `raw: true` on an argument to opt out of that check when the value is intentionally shell text.
 
-Arguments with neither `values` nor `match` are accepted verbatim and trusted as shell text. Unresolved `${name}` placeholders (a typo, or a deliberate `$HOME`) are passed through and expanded by the shell.
+Arguments with neither `values` nor `match` are accepted verbatim and trusted as shell text. Unresolved `${name}` placeholders (a typo, or a deliberate `$HOME`) are passed through unchanged and expanded by the shell, so `$1` in an `awk` program or `$v` in a `jq` filter works as written.
 
 ### Secrets
 

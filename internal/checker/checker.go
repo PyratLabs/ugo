@@ -43,12 +43,9 @@ func CheckTools(tools map[string]config.Tool) []Issue {
 			continue
 		}
 
-		if tool.MinVersion != "" || tool.MaxVersion != "" {
-			cmd := tool.VersionCmd
-			if cmd == "" {
-				cmd = fmt.Sprintf("%s --version", name)
-			}
-
+		// VersionCommand is shared with the trust preview, so what runs here
+		// is always what the user approved.
+		if cmd := tool.VersionCommand(name); cmd != "" {
 			foundVer, err := version.Check(name, cmd, tool.MinVersion, tool.MaxVersion)
 			if err != nil {
 				errs = append(errs, err.Error())

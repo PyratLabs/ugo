@@ -40,18 +40,20 @@ func ExtractVersion(output string) string {
 }
 
 // Check verifies a tool's version against min/max constraints
-// versionCmd is the command to run (e.g. "ansible-playbook --version").
+// versionCmd is the command to run (e.g. "ansible-playbook --version"), via
+// sh -c like verb commands, so quoting and pipes work.
 // Returns the found version and any error.
 func Check(name string, versionCmd string, minVersion string, maxVersion string) (string, error) {
-	parts := strings.Fields(versionCmd)
-	if len(parts) == 0 {
+	if strings.TrimSpace(versionCmd) == "" {
 		return "", fmt.Errorf("empty version command for %s", name)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), versionCmdTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, parts[0], parts[1:]...)
+	// shortcut: a timeout kills sh, not processes it started; WaitDelay still
+	// unblocks us. Kill the process group if lingering children ever matter.
+	cmd := exec.CommandContext(ctx, "sh", "-c", versionCmd)
 	cmd.WaitDelay = versionCmdWaitDelay
 
 	// CombinedOutput captures stdout and stderr so tools that report their

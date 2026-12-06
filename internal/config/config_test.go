@@ -151,6 +151,29 @@ commands:
 		}
 	})
 
+	t.Run("unknown key is an error", func(t *testing.T) {
+		// A typo like "command:" for "cmd:" must not load as a silent no-op.
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte("commands:\n  build:\n    command: make\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		_, _, err := loadConfigFile(path)
+		if err == nil || !strings.Contains(err.Error(), "command") {
+			t.Errorf("err = %v, want an error naming the unknown key", err)
+		}
+	})
+
+	t.Run("empty file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte("# nothing yet\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, raw, err := loadConfigFile(path)
+		if err != nil || cfg == nil || raw == nil {
+			t.Errorf("loadConfigFile = (%v, %q, %v), want empty config, non-nil raw, no error", cfg, raw, err)
+		}
+	})
+
 	t.Run("invalid yaml", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "config.yaml")

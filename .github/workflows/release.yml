@@ -29,10 +29,9 @@ jobs:
           for platform in $PLATFORMS; do
             os="${platform%/*}"
             arch="${platform#*/}"
-            bin="ugo-${os}-${arch}"
-            [ "$os" = "windows" ] && bin="${bin}.exe"
-            GOOS=$os GOARCH=$arch go build -ldflags "-X github.com/PyratLabs/ugo/cmd.version=${VERSION}" -o "$bin" .
-            tar czf "${bin}.tar.gz" "$bin"
+            # Ship the binary as "ugo": its name picks the config file it reads.
+            GOOS=$os GOARCH=$arch go build -ldflags "-X github.com/PyratLabs/ugo/cmd.version=${VERSION}" -o ugo .
+            tar czf "ugo-${os}-${arch}.tar.gz" ugo
           done
           ls -la ugo-*.tar.gz
 

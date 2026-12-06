@@ -14,7 +14,7 @@ import (
 // Returns nil if the argument is valid or has no rules.
 func Validate(arg config.Argument, value string) error {
 	if len(arg.Exclude) > 0 {
-		if err := validateExclude(arg.Name, arg.Exclude, value); err != nil {
+		if err := validateExclude(arg, value); err != nil {
 			return err
 		}
 	}
@@ -66,9 +66,11 @@ func ShellSafe(value string) bool {
 	return true
 }
 
-func validateExclude(name string, exclude []string, actual string) error {
-	if slices.Contains(exclude, actual) {
-		return fmt.Errorf("argument '%s': value %q is not allowed", name, actual)
+func validateExclude(arg config.Argument, actual string) error {
+	// A full matched path is excluded when the name help shows for it is.
+	if slices.Contains(arg.Exclude, actual) ||
+		IsGlob(arg.Match) && slices.Contains(arg.Exclude, displayName(arg.Match, actual)) {
+		return fmt.Errorf("argument '%s': value %q is not allowed", arg.Name, actual)
 	}
 	return nil
 }
@@ -138,6 +140,15 @@ func isDirGlob(pattern string) bool {
 	return false
 }
 
+// displayName is the name help shows for glob match m: the directory name
+// for directory globs, the basename without extension otherwise.
+func displayName(pattern, m string) string {
+	if isDirGlob(pattern) {
+		return filepath.Base(filepath.Dir(m))
+	}
+	return stripExt(filepath.Base(m))
+}
+
 // ArgNames extracts argument names for usage display and error messages
 func ArgNames(args []config.Argument) []string {
 	names := make([]string, len(args))
@@ -180,7 +191,6 @@ func GlobMatches(pattern string, exclude []string) []string {
 		return nil
 	}
 
-	isDir := isDirGlob(pattern)
 	excludeSet := make(map[string]bool, len(exclude))
 	for _, v := range exclude {
 		excludeSet[v] = true
@@ -189,12 +199,7 @@ func GlobMatches(pattern string, exclude []string) []string {
 	seen := make(map[string]bool)
 	var names []string
 	for _, m := range matches {
-		var name string
-		if isDir {
-			name = filepath.Base(filepath.Dir(m))
-		} else {
-			name = stripExt(filepath.Base(m))
-		}
+		name := displayName(pattern, m)
 		if excludeSet[name] || seen[name] {
 			continue
 		}

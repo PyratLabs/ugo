@@ -42,6 +42,22 @@ func TestOutputWithColor(t *testing.T) {
 	}
 }
 
+func TestColorOnUsesANSI(t *testing.T) {
+	SetNoColor(false)
+	for name, got := range map[string]string{
+		"green": green("x"), "red": red("x"), "yellow": yellow("x"), "blue": blue("x"), "Bold": Bold("x"),
+	} {
+		if !strings.HasPrefix(got, "\x1b[") || !strings.HasSuffix(got, "x\x1b[0m") {
+			t.Errorf("%s(%q) = %q, want x wrapped in an ANSI color and reset", name, "x", got)
+		}
+	}
+	SetNoColor(true)
+	defer SetNoColor(false)
+	if got := green("x"); got != "x" {
+		t.Errorf("green(%q) with color off = %q, want it unchanged", "x", got)
+	}
+}
+
 func TestOutputNoColor(t *testing.T) {
 	SetNoColor(true)
 	defer SetNoColor(false)

@@ -2,17 +2,20 @@ package cmd
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 	"unicode"
 
 	"github.com/PyratLabs/ugo/internal/args"
@@ -383,7 +386,7 @@ func trustPreview(local, effective *config.Config) string {
 
 	header = false
 	for _, name := range slices.Sorted(maps.Keys(local.Tools)) {
-		if cmd := local.Tools[name].VersionCmd; cmd != "" {
+		if cmd := local.Tools[name].VersionCommand(name); cmd != "" {
 			if !header {
 				b.WriteString("    Tool version commands (run by check):\n")
 				header = true
@@ -686,7 +689,8 @@ func executeCommand(cmd *cobra.Command, name string, def config.Command, values 
 	maps.Copy(allVars, secretEnv)
 	expandedEnv := expandEnv(def.Env, allVars)
 
-	childEnv := secretEnv
+	// A copy: secretEnv must stay secrets-only for the masking below.
+	childEnv := maps.Clone(secretEnv)
 	maps.Copy(childEnv, expandedEnv) // an explicit env: key wins over an injected prompt
 
 	// The displayed command masks sensitive references; the executed script
@@ -705,14 +709,24 @@ func executeCommand(cmd *cobra.Command, name string, def config.Command, values 
 	return executeCmdString(name, def.Cmd, vars, displayVars, childEnv, shellOpts)
 }
 
+// readInput reads one line from stdin a byte at a time: a buffered reader
+// would swallow the answers to later prompts and input meant for the command.
 func readInput(description string) (string, error) {
 	fmt.Fprintf(os.Stderr, "%s: ", description)
-	reader := bufio.NewReader(os.Stdin)
-	input, err := reader.ReadString('\n')
-	if err != nil {
-		return "", err
+	var line []byte
+	b := make([]byte, 1)
+	for {
+		n, err := os.Stdin.Read(b)
+		if n == 1 {
+			if b[0] == '\n' {
+				return strings.TrimRight(string(line), "\r"), nil
+			}
+			line = append(line, b[0])
+		}
+		if err != nil {
+			return "", err
+		}
 	}
-	return strings.TrimRight(input, "\n\r"), nil
 }
 
 func readSensitiveInput(description string) (string, error) {
@@ -738,10 +752,7 @@ func executeCmdsList(name string, cmdsList []string, vars, displayVars, env map[
 
 		if err := runShellScript(expanded, env, shellOpts); err != nil {
 			output.CommandFail(name)
-			if exitErr, ok := err.(*exec.ExitError); ok {
-				os.Exit(exitErr.ExitCode())
-			}
-			os.Exit(1)
+			os.Exit(exitCode(err))
 		}
 	}
 
@@ -768,23 +779,43 @@ func executeCmdString(name, cmdStr string, vars, displayVars, env map[string]str
 
 	if err := runShellScript(expanded, env, shellOpts); err != nil {
 		output.CommandFail(name)
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			os.Exit(exitErr.ExitCode())
-		}
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
 
 	output.CommandSuccess(name)
 	return nil
 }
 
+// exitCode is the status ugo exits with after the command failed with err:
+// the command's own code, or 128+signal (as shells report) when a signal
+// such as Ctrl-C killed it.
+func exitCode(err error) int {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return 1
+	}
+	if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return 128 + int(ws.Signal())
+	}
+	return exitErr.ExitCode()
+}
+
+// varRefRE matches ${name} and $name. $$ is matched too, so its second $
+// never starts a reference.
+var varRefRE = regexp.MustCompile(`\$\$|\$\{[^{}]+\}|\$[A-Za-z_][A-Za-z0-9_]*`)
+
+// expandVars replaces references to vars. Every other reference, such as $1
+// in an awk program or ${HOME:-x}, reaches the shell byte-for-byte.
 func expandVars(s string, vars map[string]string) string {
-	return os.Expand(s, func(key string) string {
-		val, ok := vars[key]
-		if !ok {
-			return fmt.Sprintf("${%s}", key)
+	return varRefRE.ReplaceAllStringFunc(s, func(ref string) string {
+		name := ref[1:]
+		if strings.HasPrefix(name, "{") {
+			name = name[1 : len(name)-1]
 		}
-		return val
+		if val, ok := vars[name]; ok {
+			return val
+		}
+		return ref
 	})
 }
 
@@ -809,6 +840,9 @@ func runShellScript(script string, env map[string]string, shellOpts string) erro
 	command.Stderr = os.Stderr
 	command.Stdin = os.Stdin
 	applyEnv(command, env)
+	// Ctrl-C reaches the whole process group. Catch it so ugo waits while the
+	// command shuts down; ignoring it instead would also ignore it in the child.
+	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 	return command.Run()
 }
 

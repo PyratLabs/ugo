@@ -5,8 +5,6 @@ import (
 	"os"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/mgutz/ansi"
 )
 
 var noColor bool
@@ -14,7 +12,6 @@ var noColor bool
 // SetNoColor enables or disables color output
 func SetNoColor(v bool) {
 	noColor = v
-	ansi.DisableColors(v)
 }
 
 // Sanitize replaces terminal-unsafe characters in s with U+FFFD: C0 controls
@@ -91,42 +88,18 @@ func CommandFail(verb string) {
 	fmt.Fprintf(os.Stderr, "\n  %s %s failed\n", red(checkFail), red(SanitizeInline(verb)))
 }
 
-func green(s string) string {
+// paint wraps s in the ANSI SGR code (e.g. "32" for green) unless color is off.
+func paint(code, s string) string {
 	if noColor {
 		return s
 	}
-	return ansi.Color(s, "green")
+	return "\x1b[" + code + "m" + s + "\x1b[0m"
 }
 
-func red(s string) string {
-	if noColor {
-		return s
-	}
-	return ansi.Color(s, "red")
-}
-
-func yellow(s string) string {
-	if noColor {
-		return s
-	}
-	return ansi.Color(s, "yellow+b")
-}
-
-func blue(s string) string {
-	if noColor {
-		return s
-	}
-	return ansi.Color(s, "blue")
-}
-
-func bold(s string) string {
-	if noColor {
-		return s
-	}
-	return ansi.Color(s, "default+b")
-}
+func green(s string) string  { return paint("32", s) }
+func red(s string) string    { return paint("31", s) }
+func yellow(s string) string { return paint("1;33", s) }
+func blue(s string) string   { return paint("34", s) }
 
 // Bold returns a bold string
-func Bold(s string) string {
-	return bold(s)
-}
+func Bold(s string) string { return paint("1", s) }

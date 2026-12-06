@@ -92,6 +92,12 @@ func TestCheck(t *testing.T) {
 			wantVer:    "v1.5.0",
 		},
 		{
+			// version_cmd runs via sh -c like verb commands, so pipes work.
+			name:       "shell pipeline",
+			versionCmd: "echo tool-1_5_0 | tr _ .",
+			wantVer:    "v1.5.0",
+		},
+		{
 			name:        "command not found",
 			versionCmd:  "nonexistent-command-xyz --version",
 			wantErr:     true,

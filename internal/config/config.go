@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"maps"
@@ -18,6 +19,19 @@ type Tool struct {
 	MaxVersion  string `yaml:"max_version"`
 	VersionCmd  string `yaml:"version_cmd"`
 	DownloadURL string `yaml:"download_url"`
+}
+
+// VersionCommand returns the command check runs to read the tool's version:
+// version_cmd, or "<name> --version" by default. It returns "" when the tool
+// has no version constraint, because check then runs nothing.
+func (t Tool) VersionCommand(name string) string {
+	switch {
+	case t.MinVersion == "" && t.MaxVersion == "":
+		return ""
+	case t.VersionCmd != "":
+		return t.VersionCmd
+	}
+	return name + " --version"
 }
 
 // Argument defines a single command argument with optional validation
@@ -164,7 +178,11 @@ func loadConfigFile(path string) (cfg *Config, raw []byte, err error) {
 		return nil, nil, err
 	}
 
-	if err := yaml.Unmarshal(data, cfg); err != nil {
+	// Unknown keys are errors: a typo like "command:" for "cmd:" would
+	// otherwise load as a verb that does nothing and reports success.
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(cfg); err != nil && err != io.EOF { // io.EOF: empty file
 		return nil, nil, err
 	}
 

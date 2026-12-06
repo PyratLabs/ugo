@@ -221,6 +221,7 @@ func TestValidate(t *testing.T) {
 			Name:    "environment",
 			Match:   filepath.Join(dir, "*/inventory.yaml"),
 			Exclude: []string{"default"},
+			Raw:     true, // temp dir paths may not be shell-safe
 		}
 		if err := Validate(arg, "dev"); err != nil {
 			t.Errorf("Validate(dev) = %v, want nil", err)
@@ -228,6 +229,28 @@ func TestValidate(t *testing.T) {
 		err := Validate(arg, "default")
 		if err == nil {
 			t.Error("expected error for excluded directory name")
+		}
+		if err := Validate(arg, filepath.Join(dir, "default", "inventory.yaml")); err == nil {
+			t.Error("expected error for the full path of an excluded directory")
+		}
+	})
+
+	t.Run("exclude with glob - full path", func(t *testing.T) {
+		dir := t.TempDir()
+		for _, name := range []string{"default.yaml", "prod.yaml"} {
+			os.WriteFile(filepath.Join(dir, name), nil, 0644)
+		}
+		arg := config.Argument{
+			Name:    "workspace",
+			Match:   filepath.Join(dir, "*.yaml"),
+			Exclude: []string{"default"},
+			Raw:     true, // temp dir paths may not be shell-safe
+		}
+		if err := Validate(arg, filepath.Join(dir, "prod.yaml")); err != nil {
+			t.Errorf("Validate(prod full path) = %v, want nil", err)
+		}
+		if err := Validate(arg, filepath.Join(dir, "default.yaml")); err == nil {
+			t.Error("expected error for the full path of an excluded file")
 		}
 	})
 

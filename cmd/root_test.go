@@ -443,6 +443,74 @@ commands:
 	}
 }
 
+func TestEnvVarsNotMaskedInDisplay(t *testing.T) {
+	out := runVerb(t, "envdisplay", `
+commands:
+  show:
+    cmd: echo "to $ENV"
+    env:
+      ENV: production
+`, "show")
+
+	if strings.Contains(out, sensitiveMask) {
+		t.Errorf("output = %q, a plain env: var must not be masked as a secret", out)
+	}
+	if !containsLine(out, "to production") {
+		t.Errorf("output = %q, want env var delivered to the command", out)
+	}
+}
+
+func TestPromptsReadPipedStdin(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.WriteString("x\ny\nrest\n")
+	w.Close()
+	oldStdin := os.Stdin
+	os.Stdin = r
+	defer func() { os.Stdin = oldStdin; r.Close() }()
+
+	out := runVerb(t, "pipedprompts", `
+commands:
+  two:
+    cmd: echo "got ${first} ${second}"; cat
+    prompts:
+      - name: first
+        description: First
+      - name: second
+        description: Second
+`, "two")
+
+	if !containsLine(out, "got x y") {
+		t.Errorf("output = %q, want both piped answers", out)
+	}
+	if !containsLine(out, "rest") {
+		t.Errorf("output = %q, want input after the answers to reach the command", out)
+	}
+}
+
+func TestExpandVars(t *testing.T) {
+	vars := map[string]string{"env": "prod", "my-arg": "x"}
+	tests := []struct{ in, want string }{
+		{"deploy ${env}", "deploy prod"},
+		{"deploy $env", "deploy prod"},
+		{"${my-arg}", "x"},
+		// Unknown references reach the shell byte-for-byte: awk and jq
+		// reject ${1} and ${v}.
+		{`awk '{print $1, $NF}'`, `awk '{print $1, $NF}'`},
+		{`jq --arg v x '.a = $v'`, `jq --arg v x '.a = $v'`},
+		{"$HOME ${HOME} ${unset:-d} $? $(date) ${} ${", "$HOME ${HOME} ${unset:-d} $? $(date) ${} ${"},
+		// $$ is the shell's pid; its second $ must not start $env.
+		{"$$env", "$$env"},
+	}
+	for _, tt := range tests {
+		if got := expandVars(tt.in, vars); got != tt.want {
+			t.Errorf("expandVars(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
 func TestBuildCommand(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1163,8 +1231,11 @@ func TestTrustPreview(t *testing.T) {
 			"zz\x1b[2A": {Cmd: "echo forged"},
 		},
 		Tools: map[string]config.Tool{
-			"go":   {VersionCmd: "go version"},
+			"go":   {VersionCmd: "go version", MinVersion: "1.25"},
 			"make": {},
+			// No version_cmd: check runs "probe --version", which may be a
+			// script in the repo.
+			"./probe": {MinVersion: "1.0"},
 		},
 	}
 	// Effective config: platform resolution removed "gone".
@@ -1184,7 +1255,7 @@ func TestTrustPreview(t *testing.T) {
 		"… (+50 chars)",
 		"nop: (no-op)",
 		"gone: (no command on this platform)",
-		"Tool version commands (run by check):\n      go: go version\n",
+		"Tool version commands (run by check):\n      ./probe: ./probe --version\n      go: go version\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("preview missing %q:\n%s", want, got)

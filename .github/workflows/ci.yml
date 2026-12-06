@@ -43,85 +43,37 @@ jobs:
           echo "coverage=$total" >> $GITHUB_OUTPUT
           echo "exit_code=$exit_code" >> $GITHUB_OUTPUT
 
-          go tool cover -func=coverage.out > coverage_detail.txt
-
-          EXIT_CODE=$exit_code TOTAL=$total python3 << 'PYEOF'
-          import os, re
-
-          exit_code = int(os.environ.get("EXIT_CODE", "0"))
-          total = os.environ.get("TOTAL", "0.0%")
-
-          # Parse go tool cover -func output
-          with open("coverage_detail.txt") as f:
-              lines = f.readlines()
-
-          pkg_data = {}
-          for line in lines:
-              if not line.strip() or "total" in line.lower():
-                  continue
-              # Format: path/file.go:line:    func        pct%
-              parts = line.split()
-              if len(parts) < 2:
-                  continue
-              file_func = parts[0]
-              pct_str = parts[-1].rstrip('%')
-              try:
-                  pct = float(pct_str)
-              except ValueError:
-                  continue
-
-              # Extract package path
-              if ':' in file_func:
-                  file_path = file_func.split(':')[0]
-              else:
-                  continue
-
-              # Normalize package
-              if file_path.startswith("github.com/"):
-                  segments = file_path.split("/")
-                  if "internal" in segments:
-                      idx = segments.index("internal")
-                      # Keep internal/subpackage structure
-                      pkg = "/".join(segments[:idx+2]) if idx+1 < len(segments) else file_path
-                  else:
-                      pkg = "/".join(segments[:-1])
-                  if not pkg:
-                      pkg = "github.com/PyratLabs/ugo"
-              else:
-                  pkg = file_path
-
-              if pkg not in pkg_data:
-                  pkg_data[pkg] = []
-              pkg_data[pkg].append(pct)
-
-          # Write report
-          with open("report.md", "w") as f:
-              f.write("## Test Results\n\n")
-
-              if exit_code == 0:
-                  f.write("✅ **All tests passed**\n\n")
-              else:
-                  f.write("❌ **Some tests failed**\n\n")
-                  f.write("<details><summary>Test output</summary>\n\n")
-                  f.write("```\n")
-                  with open("test-output.txt") as tf:
-                      f.write(tf.read())
-                  f.write("```\n\n")
-                  f.write("</details>\n\n")
-
-              f.write(f"📊 **Total Coverage**: `{total}`\n\n")
-              f.write("### Coverage by Package\n\n")
-              f.write("| Package | Coverage |\n")
-              f.write("|---------|----------|\n")
-
-              for pkg in sorted(pkg_data.keys()):
-                  pcts = pkg_data[pkg]
-                  avg = sum(pcts) / len(pcts)
-                  f.write(f"| `{pkg}` | `{avg:.1f}%` |\n")
-          PYEOF
+          {
+            echo "## Test Results"
+            echo
+            if [ "$exit_code" -eq 0 ]; then
+              echo "✅ **All tests passed**"
+            else
+              echo "❌ **Some tests failed**"
+              echo
+              echo "<details><summary>Test output</summary>"
+              echo
+              echo '```'
+              cat test-output.txt
+              echo '```'
+              echo
+              echo "</details>"
+            fi
+            echo
+            echo "📊 **Total Coverage**: \`$total\`"
+            echo
+            echo "### Coverage by Package"
+            echo
+            echo "| Package | Coverage |"
+            echo "|---------|----------|"
+            # go test already prints each package's statement coverage.
+            sed -n 's/^ok[[:space:]]*\([^[:space:]]*\)[[:space:]].*coverage: \([0-9.]*%\) of statements.*/| `\1` | `\2` |/p' test-output.txt
+          } > report.md
 
       - name: Post/Update Coverage Comment
         if: github.event_name == 'pull_request'
+        # Fork PRs get a read-only token, so posting fails; that must not fail CI.
+        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
